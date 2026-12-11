@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>نظام إدارة المخزن الذكي - QR</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@500;600;700&display=swap');
+    body {
+      font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .font-mono-num {
+      font-family: 'Inter', monospace;
+      direction: ltr;
+      display: inline-block;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    @media print {
+      body * { visibility: hidden !important; }
+      #print-area, #print-area * { visibility: visible !important; }
+      #print-area {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 24px !important;
+        background: white !important;
+      }
+    }
+    #qr-reader video {
+      border-radius: 0.75rem !important;
+      object-fit: cover !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col pb-20 md:pb-6">
+
+  <!-- Top Navigation Bar -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center shrink-0 shadow-inner">
+          <i data-lucide="qr-code" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-base sm:text-lg leading-tight">إدارة المخزن بالـ QR</h1>
+            <span id="sync-status-pill" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">حفظ محلي</span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">يعمل على الموبايل (أندرويد) والكمبيوتر (ويندوز)</p>
+        </div>
+      </div>
+
+      <!-- Desktop Nav Tabs -->
+      <nav class="hidden md:flex items-center gap-1 bg-slate-800 p-1 rounded-xl">
+        <button data-tab="scan" class="nav-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 bg-blue-600 text-white">
+          <i data-lucide="scan-line" class="w-4 h-4"></i>
+          مسح QR وتسجيل حركة
+        </button>
+        <button data-tab="products" class="nav-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700">
+          <i data-lucide="package" class="w-4 h-4"></i>
+          الماكينات والمنتجات
+        </button>
+        <button data-tab="history" class="nav-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700">
+          <i data-lucide="history" class="w-4 h-4"></i>
+          سجل الوارد والمنصرف
+        </button>
+        <button data-tab="backup" class="nav-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700">
+          <i data-lucide="cloud" class="w-4 h-4"></i>
+          المزامنة وواتساب
+        </button>
+      </nav>
+
+      <!-- Quick Add Machine Button -->
+      <button id="btn-open-add-modal" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white px-3 sm:px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 transition shadow-sm shrink-0">
+        <i data-lucide="plus" class="w-4 h-4"></i>
+        <span>إضافة ماكينة</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Summary KPI Bar -->
+  <section class="max-w-7xl w-full mx-auto px-4 pt-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+          <i data-lucide="cpu" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500 font-semibold">عدد الماكينات المسجلة</p>
+          <p id="kpi-total-products" class="text-xl font-extrabold text-slate-800 font-mono-num">0</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+          <i data-lucide="boxes" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500 font-semibold">إجمالي القطع بالمخزن</p>
+          <p id="kpi-total-stock" class="text-xl font-extrabold text-slate-800 font-mono-num">0</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+          <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500 font-semibold">إجمالي حركات الوارد</p>
+          <p id="kpi-total-in" class="text-xl font-extrabold text-emerald-600 font-mono-num">0</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+          <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500 font-semibold">إجمالي حركات المنصرف</p>
+          <p id="kpi-total-out" class="text-xl font-extrabold text-rose-600 font-mono-num">0</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Content Area -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">
+
+    <!-- TAB 1: SCAN QR & RECORD TRANSACTION -->
+    <section id="tab-scan" class="tab-panel grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-5 space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold text-base text-slate-800 flex items-center gap-2">
+              <i data-lucide="camera" class="w-5 h-5 text-blue-600"></i>
+              مسح كود الـ QR
+            </h2>
+            <span id="camera-status-badge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">الكاميرا متوقفة</span>
+          </div>
+
+          <div class="relative bg-slate-900 rounded-xl overflow-hidden min-h-[220px] flex flex-col items-center justify-center text-center p-4 mb-3">
+            <div id="qr-reader" class="w-full"></div>
+            <div id="camera-placeholder" class="text-slate-300 space-y-2 py-6">
+              <i data-lucide="qr-code" class="w-12 h-12 mx-auto text-slate-400"></i>
+              <p class="text-sm font-semibold">اضغط لتشغيل كاميرا الموبايل أو اللاب توب</p>
+              <p class="text-xs text-slate-400">وجّه الكاميرا نحو ملصق الـ QR على الماكينة</p>
+            </div>
+          </div>
+
+          <div class="flex gap-2">
+            <button id="btn-start-camera" class="flex-1 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition">
+              <i data-lucide="video" class="w-4 h-4"></i>
+              <span>تشغيل الكاميرا للمسح</span>
+            </button>
+            <button id="btn-stop-camera" class="hidden flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition">
+              <i data-lucide="video-off" class="w-4 h-4"></i>
+              <span>إيقاف الكاميرا</span>
+            </button>
+            <label class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition text-sm" title="مسح من صورة">
+              <i data-lucide="image" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">صورة</span>
+              <input type="file" id="qr-file-input" accept="image/*" class="hidden" />
+            </label>
+          </div>
+          <div id="qr-file-reader" class="hidden"></div>
+
+          <div class="mt-4 pt-4 border-t border-slate-100">
+            <label for="manual-qr-input" class="block text-xs font-bold text-slate-600 mb-1.5">
+              أو استخدم قارئ USB (ويندوز) / أدخل الكود يدوياً:
+            </label>
+            <div class="flex gap-2">
+              <input id="manual-qr-input" type="text" placeholder="مثال: MCH-1001" class="flex-1 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <button id="btn-manual-lookup" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition">
+                بحث
+              </button>
+            </div>
+          </div>
+
+          <div class="mt-3">
+            <label for="quick-select-product" class="block text-xs font-semibold text-slate-500 mb-1">اختيار سريع من الماكينات المسجلة:</label>
+            <select id="quick-select-product" class="w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">-- اختر ماكينة أو منتج --</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 h-full flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="font-bold text-lg text-slate-800 flex items-center gap-2">
+                <i data-lucide="clipboard-check" class="w-5 h-5 text-blue-600"></i>
+                تسجيل حركة (وارد / منصرف)
+              </h2>
+              <span id="selected-badge" class="hidden text-xs font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-700">تم المسح بنجاح</span>
+            </div>
+
+            <!-- Instant WhatsApp Banner after last transaction -->
+            <div id="last-tx-whatsapp-banner" class="hidden mb-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div class="text-sm text-emerald-900">
+                <p class="font-bold">تم تسجيل الحركة بنجاح!</p>
+                <p id="last-tx-summary" class="text-xs text-emerald-700 mt-0.5"></p>
+              </div>
+              <a id="btn-instant-whatsapp" href="#" target="_blank" rel="noopener noreferrer" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2 shadow-sm transition shrink-0">
+                <i data-lucide="message-circle" class="w-4 h-4"></i>
+                <span>إرسال إشعار واتساب فوراً</span>
+              </a>
+            </div>
+
+            <div id="tx-empty-state" class="border-2 border-dashed border-slate-200 rounded-2xl p-8 text-center my-4">
+              <div class="w-14 h-14 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3 text-slate-400">
+                <i data-lucide="scan" class="w-7 h-7"></i>
+              </div>
+              <h3 class="font-bold text-slate-700 mb-1">في انتظار مسح كود الـ QR</h3>
+              <p class="text-sm text-slate-500 max-w-md mx-auto">قم بمسح كود الماكينة بالكاميرا أو قارئ الباركود، أو اخترها من القائمة السريعة لتسجيل الوارد والمنصرف.</p>
+            </div>
+
+            <form id="tx-form" class="hidden space-y-4">
+              <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span id="tx-prod-code" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono-num">MCH-1001</span>
+                  <h3 id="tx-prod-name" class="font-extrabold text-lg text-slate-900 mt-1">اسم الماكينة</h3>
+                  <p id="tx-prod-cat" class="text-xs text-slate-500">التصنيف • الموقع</p>
+                </div>
+                <div class="text-left bg-white px-4 py-2 rounded-xl border border-slate-200">
+                  <p class="text-xs text-slate-500 font-semibold">الرصيد الحالي</p>
+                  <p id="tx-prod-stock" class="text-2xl font-extrabold text-blue-600 font-mono-num">0</p>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-sm font-bold text-slate-700 mb-2">نوع الحركة</label>
+                <div class="grid grid-cols-2 gap-3">
+                  <button type="button" id="btn-type-in" class="tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-emerald-600 bg-emerald-50 text-emerald-700">
+                    <i data-lucide="arrow-down-left" class="w-5 h-5"></i>
+                    <span>وارد (إضافة)</span>
+                  </button>
+                  <button type="button" id="btn-type-out" class="tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+                    <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
+                    <span>منصرف (صرف)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-sm font-bold text-slate-700 mb-1.5">الكمية</label>
+                  <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+                    <button type="button" id="btn-qty-minus" class="w-12 h-11 bg-slate-100 hover:bg-slate-200 font-bold text-lg text-slate-700 flex items-center justify-center transition">-</button>
+                    <input id="tx-qty" type="number" min="1" value="1" required class="w-full text-center font-bold text-lg font-mono-num focus:outline-none py-2" />
+                    <button type="button" id="btn-qty-plus" class="w-12 h-11 bg-slate-100 hover:bg-slate-200 font-bold text-lg text-slate-700 flex items-center justify-center transition">+</button>
+                  </div>
+                </div>
+
+                <div>
+                  <label for="tx-date" id="tx-date-label" class="block text-sm font-bold text-slate-700 mb-1.5">تاريخ التوريد</label>
+                  <input id="tx-date" type="date" required class="w-full h-11 border border-slate-300 rounded-xl px-3.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              </div>
+
+              <!-- Price Field (Required on Outgoing / صرف) -->
+              <div id="tx-price-wrapper" class="hidden bg-rose-50/70 border border-rose-200 rounded-xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <label for="tx-price" class="block text-sm font-bold text-rose-900">سعر الوحدة / القيمة (مطلوب عند الصرف)</label>
+                  <span id="tx-total-preview" class="text-xs font-extrabold text-rose-700 font-mono-num">الإجمالي: 0</span>
+                </div>
+                <input id="tx-price" type="number" min="0" step="0.01" placeholder="أدخل السعر أو القيمة..." class="w-full border border-rose-300 bg-white rounded-xl px-3.5 py-2.5 text-sm font-bold font-mono-num focus:outline-none focus:ring-2 focus:ring-rose-500" />
+              </div>
+
+              <div>
+                <label for="tx-customer" id="tx-customer-label" class="block text-sm font-bold text-slate-700 mb-1.5">اسم العميل / المورد</label>
+                <input id="tx-customer" list="customers-datalist" type="text" required placeholder="اكتب اسم العميل أو المورد..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <datalist id="customers-datalist"></datalist>
+              </div>
+
+              <div>
+                <label for="tx-notes" class="block text-sm font-bold text-slate-700 mb-1.5">ملاحظات إضافية (اختياري)</label>
+                <input id="tx-notes" type="text" placeholder="رقم الفاتورة، اسم الفني، أو تفاصيل..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+
+              <div class="flex items-center gap-2 pt-1">
+                <input id="tx-auto-wa" type="checkbox" checked class="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500" />
+                <label for="tx-auto-wa" class="text-xs font-bold text-slate-700 cursor-pointer">تجهيز رسالة واتساب فورية بعد الحفظ</label>
+              </div>
+
+              <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold py-3.5 px-6 rounded-xl text-base shadow-sm flex items-center justify-center gap-2 transition">
+                <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                <span>حفظ وتأكيد الحركة</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: PRODUCTS & QR CODES -->
+    <section id="tab-products" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div class="relative flex-1">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2"></i>
+          <input id="products-search" type="text" placeholder="ابحث باسم الماكينة، الكود، أو التصنيف..." class="w-full border border-slate-300 rounded-xl pr-10 pl-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="products-filter-stock" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="all">كل الحالات</option>
+            <option value="in-stock">متوفر</option>
+            <option value="low">مخزون منخفض (≤ 2)</option>
+            <option value="out">نفذ من المخزن (0)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="products-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- TAB 3: TRANSACTIONS HISTORY -->
+    <section id="tab-history" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="history-search" type="text" placeholder="بحث بالعميل، الماكينة، الكود..." class="w-full border border-slate-300 rounded-xl pr-10 pl-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <select id="history-filter-type" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="all">جميع الحركات (وارد ومنصرف)</option>
+            <option value="in">الوارد فقط</option>
+            <option value="out">المنصرف فقط</option>
+          </select>
+          <input id="history-date-from" type="date" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" title="من تاريخ" />
+          <input id="history-date-to" type="date" class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" title="إلى تاريخ" />
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-sm">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+              <tr>
+                <th class="py-3.5 px-4">التاريخ</th>
+                <th class="py-3.5 px-4">النوع</th>
+                <th class="py-3.5 px-4">الماكينة / الكود</th>
+                <th class="py-3.5 px-4">الكمية</th>
+                <th class="py-3.5 px-4">السعر / الإجمالي</th>
+                <th class="py-3.5 px-4">اسم العميل / المورد</th>
+                <th class="py-3.5 px-4">ملاحظات</th>
+                <th class="py-3.5 px-4 text-center">إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+        <div id="history-empty" class="hidden p-10 text-center text-slate-500">
+          <i data-lucide="inbox" class="w-10 h-10 mx-auto text-slate-300 mb-2"></i>
+          <p class="font-semibold">لا توجد حركات مسجلة تطابق البحث</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: FIREBASE SYNC, WHATSAPP & EXPORT -->
+    <section id="tab-backup" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Firebase Realtime Sync Card -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <i data-lucide="flame" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <h2 class="font-bold text-base text-slate-800">المزامنة اللحظية عبر Firebase</h2>
+                <p class="text-xs text-slate-500">تحديث فوري بين جميع الموبايلات واللاب توب في نفس اللحظة</p>
+              </div>
+            </div>
+            <span id="fb-conn-badge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">غير متصل</span>
+          </div>
+
+          <form id="form-firebase" class="space-y-3">
+            <div>
+              <label for="fb-warehouse-id" class="block text-xs font-bold text-slate-700 mb-1">اسم / معرف المخزن المشترك (نفس الاسم على كل الأجهزة)</label>
+              <input id="fb-warehouse-id" type="text" placeholder="مثال: main-warehouse" value="main-warehouse" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            </div>
+            <div>
+              <label for="fb-config-json" class="block text-xs font-bold text-slate-700 mb-1">إعدادات Firebase (JSON Config من لوحة تحكم Firebase)</label>
+              <textarea id="fb-config-json" rows="4" placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..."}' class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono-num focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+            </div>
+            <div class="flex gap-2">
+              <button type="submit" class="flex-1 bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                <i data-lucide="link" class="w-4 h-4"></i>
+                <span>حفظ والاتصال بـ Firebase</span>
+              </button>
+              <button type="button" id="btn-fb-disconnect" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2.5 rounded-xl text-sm transition">
+                فصل
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- WhatsApp Settings & Export -->
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-emerald-50 text-[#25D366] flex items-center justify-center">
+                <i data-lucide="message-circle" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <h2 class="font-bold text-base text-slate-800">إعدادات إشعار واتساب الفوري</h2>
+                <p class="text-xs text-slate-500">أدخل رقم الإدارة لإرسال تفاصيل كل حركة إليه مباشرة (أو اتركه فارغاً للاختيار عند الإرسال)</p>
+              </div>
+            </div>
+            <div class="flex gap-2 pt-1">
+              <input id="wa-default-phone" type="tel" placeholder="مثال: 201012345678 (بكود الدولة بدون +)" class="flex-1 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <button id="btn-save-wa-phone" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-4 py-2.5 rounded-xl text-sm transition">
+                حفظ الرقم
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <h2 class="font-bold text-base text-slate-800">تصدير Excel ونسخ احتياطي</h2>
+                <p class="text-xs text-slate-500">ملفات متوافقة مع Excel ونسخ احتياطية JSON</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button id="btn-export-stock-csv" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>تصدير جرد المخزن (CSV)</span>
+              </button>
+              <button id="btn-export-history-csv" class="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>تصدير سجل الحركات (CSV)</span>
+              </button>
+              <button id="btn-export-json" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+                <span>تنزيل نسخة احتياطية</span>
+              </button>
+              <label class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>استيراد نسخة احتياطية</span>
+                <input id="input-import-json" type="file" accept=".json" class="hidden" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 flex justify-around items-center h-16 px-1 shadow-lg">
+    <button data-tab="scan" class="mobile-nav-tab flex flex-col items-center justify-center gap-0.5 flex-1 py-1 text-blue-600 font-bold">
+      <i data-lucide="scan-line" class="w-5 h-5"></i>
+      <span class="text-[11px]">مسح QR</span>
+    </button>
+    <button data-tab="products" class="mobile-nav-tab flex flex-col items-center justify-center gap-0.5 flex-1 py-1 text-slate-500 font-semibold">
+      <i data-lucide="package" class="w-5 h-5"></i>
+      <span class="text-[11px]">الماكينات</span>
+    </button>
+    <button data-tab="history" class="mobile-nav-tab flex flex-col items-center justify-center gap-0.5 flex-1 py-1 text-slate-500 font-semibold">
+      <i data-lucide="history" class="w-5 h-5"></i>
+      <span class="text-[11px]">السجل</span>
+    </button>
+    <button data-tab="backup" class="mobile-nav-tab flex flex-col items-center justify-center gap-0.5 flex-1 py-1 text-slate-500 font-semibold">
+      <i data-lucide="cloud" class="w-5 h-5"></i>
+      <span class="text-[11px]">المزامنة</span>
+    </button>
+  </nav>
+
+  <!-- MODAL: ADD / EDIT PRODUCT -->
+  <div id="modal-product" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 id="modal-product-title" class="font-bold text-lg text-slate-800">إضافة ماكينة / منتج جديد</h3>
+        <button id="btn-close-product-modal" class="text-slate-400 hover:text-slate-600 p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="form-product" class="space-y-3.5">
+        <input type="hidden" id="prod-edit-id" />
+        <div>
+          <label for="prod-code" class="block text-xs font-bold text-slate-700 mb-1">كود الـ QR / الماكينة</label>
+          <div class="flex gap-2">
+            <input id="prod-code" type="text" required class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <button type="button" id="btn-gen-code" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-bold">توليد تلقائي</button>
+          </div>
+        </div>
+        <div>
+          <label for="prod-name" class="block text-xs font-bold text-slate-700 mb-1">اسم الماكينة / المنتج</label>
+          <input id="prod-name" type="text" required placeholder="مثال: ماكينة لحام ليزر 1500 واط" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="prod-category" class="block text-xs font-bold text-slate-700 mb-1">التصنيف</label>
+            <input id="prod-category" type="text" placeholder="ماكينات / قطع غيار" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label for="prod-location" class="block text-xs font-bold text-slate-700 mb-1">الموقع بالمخزن</label>
+            <input id="prod-location" type="text" placeholder="مثال: رف A-1" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+        <div>
+          <label for="prod-stock" class="block text-xs font-bold text-slate-700 mb-1">الكمية الحالية بالمخزن</label>
+          <input id="prod-stock" type="number" min="0" value="1" required class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl text-sm transition">حفظ وتوليد QR</button>
+          <button type="button" id="btn-cancel-product-modal" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2.5 rounded-xl text-sm transition">إلغاء</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: QR CODE VIEW & PRINT -->
+  <div id="modal-qr" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl text-center space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="font-bold text-base text-slate-800">ملصق QR الماكينة</h3>
+        <button id="btn-close-qr-modal" class="text-slate-400 hover:text-slate-600 p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="print-area" class="border-2 border-slate-200 rounded-2xl p-5 bg-white inline-flex flex-col items-center justify-center mx-auto">
+        <div id="qr-canvas-container" class="p-2 bg-white"></div>
+        <p id="qr-modal-code" class="font-extrabold text-lg text-slate-900 mt-2 font-mono-num">MCH-1001</p>
+        <p id="qr-modal-name" class="text-sm font-bold text-slate-700 mt-0.5">اسم الماكينة</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button id="btn-print-qr" class="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 px-3 rounded-xl text-sm flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="printer" class="w-4 h-4"></i>
+          <span>طباعة الملصق</span>
+        </button>
+        <button id="btn-download-qr" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl text-sm flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>حفظ صورة</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl shadow-lg font-bold text-sm text-white flex items-center gap-2 transition-all"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'warehouse_qr_system_v1';
+      const SETTINGS_KEY = 'warehouse_qr_settings_v1';
+
+      const defaultProducts = [
+        { id: 'p1', code: 'MCH-1001', name: 'ماكينة لحام ليزر فايبر 1500W', category: 'ماكينات لحام', location: 'صف A-1', stock: 4 },
+        { id: 'p2', code: 'MCH-1002', name: 'ضاغط هواء صناعي 100 لتر', category: 'ضواغط', location: 'صف A-2', stock: 7 },
+        { id: 'p3', code: 'MCH-1003', name: 'مولد كهرباء ديزل 5 كيلو وات', category: 'مولدات', location: 'صف B-1', stock: 2 },
+        { id: 'p4', code: 'MCH-1004', name: 'ماكينة تغليف حراري أوتوماتيك', category: 'تعبئة وتغليف', location: 'صف B-3', stock: 5 },
+        { id: 'p5', code: 'MCH-1005', name: 'مثقاب عمودي صناعي 16 ملم', category: 'معدات ورش', location: 'صف C-1', stock: 9 }
+      ];
+
+      let state = {
+        products: [],
+        transactions: [],
+        activeTab: 'scan',
+        selectedProductId: null,
+        txType: 'in',
+        waPhone: '',
+        fbConfig: {
+          apiKey: "AIzaSyC794WfxqZvaYMD6kLOmGi7v72d0ELIN-o",
+          authDomain: "pixel-a3b42.firebaseapp.com",
+          projectId: "pixel-a3b42",
+          storageBucket: "pixel-a3b42.firebasestorage.app",
+          messagingSenderId: "994204457501",
+          appId: "1:994204457501:web:373cc239e5a6d2ab9704f4",
+          measurementId: "G-E833HBVSBL"
+        },
+        warehouseId: 'main-warehouse'
+      };
+
+      let html5QrScanner = null;
+      let isCameraRunning = false;
+      let fbDb = null;
+      let fbUnsubProducts = null;
+      let fbUnsubTx = null;
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            state.products = Array.isArray(parsed.products) ? parsed.products : [...defaultProducts];
+            state.transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
+          } else {
+            state.products = [...defaultProducts];
+            state.transactions = [];
+            saveStateLocal();
+          }
+
+          const sRaw = localStorage.getItem(SETTINGS_KEY);
+          if (sRaw) {
+            const sParsed = JSON.parse(sRaw);
+            state.waPhone = sParsed.waPhone || '';
+            if (sParsed.fbConfig && sParsed.fbConfig.apiKey) { state.fbConfig = sParsed.fbConfig; } else if (sParsed.fbDisconnected) { state.fbConfig = null; }
+            state.warehouseId = sParsed.warehouseId || 'main-warehouse';
+          }
+        } catch (e) {
+          state.products = [...defaultProducts];
+          state.transactions = [];
+        }
+      }
+
+      function saveStateLocal() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            products: state.products,
+            transactions: state.transactions
+          }));
+        } catch (e) {}
+      }
+
+      function saveSettingsLocal() {
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+            waPhone: state.waPhone,
+            fbConfig: state.fbConfig,
+            warehouseId: state.warehouseId
+          }));
+        } catch (e) {}
+      }
+
+      function updateSyncStatusUI(connected) {
+        const pill = document.getElementById('sync-status-pill');
+        const badge = document.getElementById('fb-conn-badge');
+        if (connected) {
+          pill.textContent = 'مزامنة لحظية (Firebase)';
+          pill.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+          badge.textContent = 'متصل لحظياً';
+          badge.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700';
+        } else {
+          pill.textContent = 'حفظ محلي';
+          pill.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-700 text-slate-300';
+          badge.textContent = 'غير متصل';
+          badge.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+        }
+      }
+
+      function connectFirebase(config, warehouseId) {
+        try {
+          if (typeof firebase === 'undefined') {
+            showToast('مكتبة Firebase غير محملة حالياً', 'error');
+            return;
+          }
+          if (!config || !config.apiKey || !config.projectId) {
+            showToast('يرجى إدخال إعدادات Firebase كاملة (apiKey و projectId)', 'error');
+            return;
+          }
+          if (fbUnsubProducts) { fbUnsubProducts(); fbUnsubProducts = null; }
+          if (fbUnsubTx) { fbUnsubTx(); fbUnsubTx = null; }
+
+          const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
+          fbDb = app.firestore();
+          const whRef = fbDb.collection('warehouses').doc(warehouseId || 'main-warehouse');
+
+          // Seed initial products if cloud is empty on first connect
+          whRef.collection('products').get().then(snap => {
+            if (snap.empty && state.products.length > 0) {
+              const batch = fbDb.batch();
+              state.products.forEach(p => {
+                batch.set(whRef.collection('products').doc(p.id), p);
+              });
+              state.transactions.forEach(t => {
+                batch.set(whRef.collection('transactions').doc(t.id), t);
+              });
+              batch.commit().catch(() => {});
+            }
+          }).catch(() => {});
+
+          fbUnsubProducts = whRef.collection('products').onSnapshot(snap => {
+            const list = [];
+            snap.forEach(doc => list.push(doc.data()));
+            state.products = list;
+            saveStateLocal();
+            renderAll();
+          }, () => {
+            updateSyncStatusUI(false);
+          });
+
+          fbUnsubTx = whRef.collection('transactions').orderBy('createdAt', 'desc').onSnapshot(snap => {
+            const list = [];
+            snap.forEach(doc => list.push(doc.data()));
+            state.transactions = list;
+            saveStateLocal();
+            renderAll();
+          }, () => {});
+
+          updateSyncStatusUI(true);
+          showToast('تم الاتصال بـ Firebase للمزامنة اللحظية', 'success');
+        } catch (err) {
+          updateSyncStatusUI(false);
+          showToast('تعذر الاتصال بـ Firebase: تأكد من صحة الإعدادات', 'error');
+        }
+      }
+
+      function disconnectFirebase() {
+        if (fbUnsubProducts) { fbUnsubProducts(); fbUnsubProducts = null; }
+        if (fbUnsubTx) { fbUnsubTx(); fbUnsubTx = null; }
+        fbDb = null;
+        state.fbConfig = null;
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+            waPhone: state.waPhone,
+            fbConfig: null,
+            fbDisconnected: true,
+            warehouseId: state.warehouseId
+          }));
+        } catch (e) {}
+        updateSyncStatusUI(false);
+        showToast('تم فصل المزامنة السحابية', 'warn');
+      }
+
+      function syncProductToCloud(prod) {
+        if (!fbDb) return;
+        try {
+          fbDb.collection('warehouses').doc(state.warehouseId).collection('products').doc(prod.id).set(prod);
+        } catch (e) {}
+      }
+
+      function deleteProductFromCloud(id) {
+        if (!fbDb) return;
+        try {
+          fbDb.collection('warehouses').doc(state.warehouseId).collection('products').doc(id).delete();
+        } catch (e) {}
+      }
+
+      function syncTxToCloud(tx) {
+        if (!fbDb) return;
+        try {
+          fbDb.collection('warehouses').doc(state.warehouseId).collection('transactions').doc(tx.id).set(tx);
+        } catch (e) {}
+      }
+
+      function deleteTxFromCloud(id) {
+        if (!fbDb) return;
+        try {
+          fbDb.collection('warehouses').doc(state.warehouseId).collection('transactions').doc(id).delete();
+        } catch (e) {}
+      }
+
+      function buildWhatsAppUrl(tx) {
+        const typeText = tx.type === 'in' ? '🟢 وارد للمخزن' : '🔴 منصرف من المخزن';
+        const priceLine = tx.type === 'out'
+          ? `\n💰 السعر للوحدة: ${tx.price || 0} | الإجمالي: ${(Number(tx.price || 0) * Number(tx.qty || 1)).toFixed(2)}`
+          : '';
+        const notesLine = tx.notes ? `\n📝 ملاحظات: ${tx.notes}` : '';
+        const msg = `*إشعار حركة مخزن*\n` +
+          `${typeText}\n` +
+          `📦 الماكينة: ${tx.productName} (${tx.productCode})\n` +
+          `🔢 الكمية: ${tx.qty}` +
+          priceLine +
+          `\n👤 العميل/المورد: ${tx.customer}` +
+          `\n📅 التاريخ: ${tx.date}` +
+          notesLine;
+
+        const cleanPhone = String(state.waPhone || '').replace(/[^\d]/g, '').replace(/^00/, '');
+        const base = cleanPhone ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
+        return `${base}?text=${encodeURIComponent(msg)}`;
+      }
+
+      function showToast(msg, type = 'success') {
+        const toast = document.getElementById('toast');
+        toast.textContent = msg;
+        toast.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl shadow-lg font-bold text-sm text-white flex items-center gap-2 transition-all ' +
+          (type === 'error' ? 'bg-rose-600' : type === 'warn' ? 'bg-amber-600' : 'bg-emerald-600');
+        toast.classList.remove('hidden');
+        clearTimeout(window.__toastTimer);
+        window.__toastTimer = setTimeout(() => {
+          toast.classList.add('hidden');
+        }, 3200);
+      }
+
+      function todayISO() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }
+
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+        const target = document.getElementById(`tab-${tabName}`);
+        if (target) target.classList.remove('hidden');
+
+        document.querySelectorAll('.nav-tab').forEach(btn => {
+          const active = btn.dataset.tab === tabName;
+          btn.className = `nav-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 ${
+            active ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white hover:bg-slate-700'
+          }`;
+        });
+
+        document.querySelectorAll('.mobile-nav-tab').forEach(btn => {
+          const active = btn.dataset.tab === tabName;
+          btn.className = `mobile-nav-tab flex flex-col items-center justify-center gap-0.5 flex-1 py-1 ${
+            active ? 'text-blue-600 font-bold' : 'text-slate-500 font-semibold'
+          }`;
+        });
+
+        if (tabName !== 'scan' && isCameraRunning) {
+          stopCamera();
+        }
+      }
+
+      function renderKPIs() {
+        const totalProds = state.products.length;
+        const totalStock = state.products.reduce((s, p) => s + Number(p.stock || 0), 0);
+        const totalIn = state.transactions.filter(t => t.type === 'in').length;
+        const totalOut = state.transactions.filter(t => t.type === 'out').length;
+
+        document.getElementById('kpi-total-products').textContent = totalProds;
+        document.getElementById('kpi-total-stock').textContent = totalStock;
+        document.getElementById('kpi-total-in').textContent = totalIn;
+        document.getElementById('kpi-total-out').textContent = totalOut;
+      }
+
+      function escapeHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+      }
+
+      function renderSelects() {
+        const sel = document.getElementById('quick-select-product');
+        const currentVal = sel.value;
+        sel.innerHTML = '<option value="">-- اختر ماكينة أو منتج --</option>' +
+          state.products.map(p => `<option value="${p.id}">${escapeHtml(p.code)} - ${escapeHtml(p.name)} (الرصيد: ${p.stock})</option>`).join('');
+        if (state.selectedProductId) sel.value = state.selectedProductId;
+        else sel.value = currentVal;
+
+        const customers = [...new Set(state.transactions.map(t => t.customer).filter(Boolean))];
+        document.getElementById('customers-datalist').innerHTML = customers.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+      }
+
+      function selectProductByCodeOrId(query) {
+        const q = String(query || '').trim().toLowerCase();
+        if (!q) return false;
+        const found = state.products.find(p => p.id.toLowerCase() === q || p.code.toLowerCase() === q);
+        if (!found) {
+          showToast(`لم يتم العثور على ماكينة بالكود: ${query}`, 'error');
+          return false;
+        }
+        state.selectedProductId = found.id;
+        renderTransactionForm();
+        renderSelects();
+        return true;
+      }
+
+      function updateTotalPricePreview() {
+        const qty = Number(document.getElementById('tx-qty').value || 0);
+        const price = Number(document.getElementById('tx-price').value || 0);
+        const total = (qty * price).toFixed(2);
+        document.getElementById('tx-total-preview').textContent = `الإجمالي: ${total}`;
+      }
+
+      function renderTransactionForm() {
+        const prod = state.products.find(p => p.id === state.selectedProductId);
+        const emptyEl = document.getElementById('tx-empty-state');
+        const formEl = document.getElementById('tx-form');
+        const badgeEl = document.getElementById('selected-badge');
+
+        if (!prod) {
+          emptyEl.classList.remove('hidden');
+          formEl.classList.add('hidden');
+          badgeEl.classList.add('hidden');
+          return;
+        }
+
+        emptyEl.classList.add('hidden');
+        formEl.classList.remove('hidden');
+        badgeEl.classList.remove('hidden');
+
+        document.getElementById('tx-prod-code').textContent = prod.code;
+        document.getElementById('tx-prod-name').textContent = prod.name;
+        document.getElementById('tx-prod-cat').textContent = `${prod.category || 'عام'} • ${prod.location || 'المخزن الرئيسي'}`;
+        document.getElementById('tx-prod-stock').textContent = prod.stock;
+        if (!document.getElementById('tx-date').value) {
+          document.getElementById('tx-date').value = todayISO();
+        }
+        updateTotalPricePreview();
+      }
+
+      function setTxType(type) {
+        state.txType = type;
+        const btnIn = document.getElementById('btn-type-in');
+        const btnOut = document.getElementById('btn-type-out');
+        const dateLabel = document.getElementById('tx-date-label');
+        const custLabel = document.getElementById('tx-customer-label');
+        const priceWrapper = document.getElementById('tx-price-wrapper');
+        const priceInput = document.getElementById('tx-price');
+
+        if (type === 'in') {
+          btnIn.className = 'tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-emerald-600 bg-emerald-50 text-emerald-700';
+          btnOut.className = 'tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50';
+          dateLabel.textContent = 'تاريخ التوريد';
+          custLabel.textContent = 'اسم المورد / العميل';
+          priceWrapper.classList.add('hidden');
+          priceInput.required = false;
+        } else {
+          btnOut.className = 'tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-rose-600 bg-rose-50 text-rose-700';
+          btnIn.className = 'tx-type-btn py-3.5 px-4 rounded-xl border-2 font-bold text-base flex items-center justify-center gap-2 transition border-slate-200 bg-white text-slate-600 hover:bg-slate-50';
+          dateLabel.textContent = 'تاريخ الصرف';
+          custLabel.textContent = 'اسم العميل المستلم';
+          priceWrapper.classList.remove('hidden');
+          priceInput.required = true;
+          updateTotalPricePreview();
+        }
+      }
+
+      function renderProducts() {
+        const search = document.getElementById('products-search').value.trim().toLowerCase();
+        const stockFilter = document.getElementById('products-filter-stock').value;
+        const grid = document.getElementById('products-grid');
+
+        const filtered = state.products.filter(p => {
+          const matchText = p.name.toLowerCase().includes(search) ||
+            p.code.toLowerCase().includes(search) ||
+            (p.category || '').toLowerCase().includes(search);
+          if (!matchText) return false;
+          if (stockFilter === 'in-stock') return p.stock > 0;
+          if (stockFilter === 'low') return p.stock > 0 && p.stock <= 2;
+          if (stockFilter === 'out') return p.stock === 0;
+          return true;
+        });
+
+        if (filtered.length === 0) {
+          grid.innerHTML = `<div class="col-span-full bg-white rounded-2xl p-10 text-center text-slate-500 border border-slate-200">لا توجد ماكينات تطابق البحث</div>`;
+          return;
+        }
+
+        grid.innerHTML = filtered.map(p => {
+          const badge = p.stock === 0
+            ? '<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">نفذ</span>'
+            : p.stock <= 2
+            ? '<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">منخفض</span>'
+            : '<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">متوفر</span>';
+
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between gap-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num">${escapeHtml(p.code)}</span>
+                  <h3 class="font-bold text-base text-slate-900 mt-1.5">${escapeHtml(p.name)}</h3>
+                  <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.category || 'عام')} • ${escapeHtml(p.location || 'المخزن')}</p>
+                </div>
+                ${badge}
+              </div>
+
+              <div class="flex items-center justify-between bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
+                <span class="text-xs font-semibold text-slate-600">الرصيد المتاح:</span>
+                <span class="text-lg font-extrabold text-blue-600 font-mono-num">${p.stock}</span>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2 pt-1">
+                <button data-action="qr" data-id="${p.id}" class="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold py-2 px-2 rounded-xl flex items-center justify-center gap-1 transition">
+                  <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
+                  <span>ملصق QR</span>
+                </button>
+                <button data-action="move" data-id="${p.id}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2 px-2 rounded-xl flex items-center justify-center gap-1 transition">
+                  <i data-lucide="arrow-left-right" class="w-3.5 h-3.5"></i>
+                  <span>حركة</span>
+                </button>
+                <div class="flex gap-1">
+                  <button data-action="edit" data-id="${p.id}" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold py-2 rounded-xl flex items-center justify-center transition" title="تعديل">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button data-action="delete" data-id="${p.id}" class="flex-1 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold py-2 rounded-xl flex items-center justify-center transition" title="حذف">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        lucide.createIcons();
+      }
+
+      function renderHistory() {
+        const search = document.getElementById('history-search').value.trim().toLowerCase();
+        const typeFilter = document.getElementById('history-filter-type').value;
+        const fromDate = document.getElementById('history-date-from').value;
+        const toDate = document.getElementById('history-date-to').value;
+
+        const filtered = state.transactions.filter(t => {
+          if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+          if (fromDate && t.date < fromDate) return false;
+          if (toDate && t.date > toDate) return false;
+          if (search) {
+            const hay = `${t.productName} ${t.productCode} ${t.customer} ${t.notes || ''}`.toLowerCase();
+            if (!hay.includes(search)) return false;
+          }
+          return true;
+        });
+
+        const tbody = document.getElementById('history-tbody');
+        const emptyEl = document.getElementById('history-empty');
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = '';
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+        emptyEl.classList.add('hidden');
+
+        tbody.innerHTML = filtered.map(t => {
+          const typeBadge = t.type === 'in'
+            ? '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">وارد</span>'
+            : '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">منصرف</span>';
+
+          const priceDisplay = t.type === 'out' && t.price !== undefined && t.price !== null && t.price !== ''
+            ? `<div class="font-bold text-slate-800 font-mono-num">${Number(t.price).toFixed(2)}</div><div class="text-[11px] text-slate-500 font-mono-num">إجمالي: ${(Number(t.price) * Number(t.qty)).toFixed(2)}</div>`
+            : '<span class="text-slate-400">-</span>';
+
+          const waHref = buildWhatsAppUrl(t);
+
+          return `
+            <tr class="hover:bg-slate-50 transition">
+              <td class="py-3 px-4 font-mono-num text-xs text-slate-700 whitespace-nowrap">${escapeHtml(t.date)}</td>
+              <td class="py-3 px-4 whitespace-nowrap">${typeBadge}</td>
+              <td class="py-3 px-4">
+                <div class="font-bold text-slate-800">${escapeHtml(t.productName)}</div>
+                <div class="text-xs text-slate-500 font-mono-num">${escapeHtml(t.productCode)}</div>
+              </td>
+              <td class="py-3 px-4 font-extrabold font-mono-num ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}">
+                ${t.type === 'in' ? '+' : '-'}${t.qty}
+              </td>
+              <td class="py-3 px-4 whitespace-nowrap">${priceDisplay}</td>
+              <td class="py-3 px-4 font-semibold text-slate-800">${escapeHtml(t.customer)}</td>
+              <td class="py-3 px-4 text-xs text-slate-500">${escapeHtml(t.notes || '-')}</td>
+              <td class="py-3 px-4 text-center whitespace-nowrap">
+                <div class="inline-flex items-center gap-1">
+                  <a href="${waHref}" target="_blank" rel="noopener noreferrer" class="text-[#25D366] hover:bg-emerald-50 p-1.5 rounded-lg transition" title="إرسال واتساب">
+                    <i data-lucide="message-circle" class="w-4 h-4"></i>
+                  </a>
+                  <button data-tx-delete="${t.id}" class="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 transition" title="حذف الحركة">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        lucide.createIcons();
+      }
+
+      function renderAll() {
+        renderKPIs();
+        renderSelects();
+        renderTransactionForm();
+        renderProducts();
+        renderHistory();
+        lucide.createIcons();
+      }
+
+      async function startCamera() {
+        if (isCameraRunning) return;
+        const placeholder = document.getElementById('camera-placeholder');
+        const badge = document.getElementById('camera-status-badge');
+        const btnStart = document.getElementById('btn-start-camera');
+        const btnStop = document.getElementById('btn-stop-camera');
+
+        try {
+          if (!html5QrScanner) {
+            html5QrScanner = new Html5Qrcode('qr-reader');
+          }
+          placeholder.classList.add('hidden');
+          badge.textContent = 'جاري التشغيل...';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-700';
+
+          await html5QrScanner.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 220, height: 220 } },
+            (decodedText) => {
+              if (selectProductByCodeOrId(decodedText)) {
+                showToast(`تم مسح الكود: ${decodedText}`, 'success');
+                stopCamera();
+              }
+            },
+            () => {}
+          );
+
+          isCameraRunning = true;
+          badge.textContent = 'الكاميرا تعمل';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700';
+          btnStart.classList.add('hidden');
+          btnStop.classList.remove('hidden');
+        } catch (err) {
+          placeholder.classList.remove('hidden');
+          badge.textContent = 'تعذر فتح الكاميرا';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700';
+          showToast('تعذر الوصول للكاميرا. يمكنك استخدام قارئ USB أو الاختيار السريع.', 'warn');
+        }
+      }
+
+      async function stopCamera() {
+        if (!html5QrScanner || !isCameraRunning) return;
+        try {
+          await html5QrScanner.stop();
+        } catch (e) {}
+        isCameraRunning = false;
+        document.getElementById('camera-placeholder').classList.remove('hidden');
+        document.getElementById('camera-status-badge').textContent = 'الكاميرا متوقفة';
+        document.getElementById('camera-status-badge').className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+        document.getElementById('btn-start-camera').classList.remove('hidden');
+        document.getElementById('btn-stop-camera').classList.add('hidden');
+      }
+
+      function openQrModal(productId) {
+        const prod = state.products.find(p => p.id === productId);
+        if (!prod) return;
+        const container = document.getElementById('qr-canvas-container');
+        container.innerHTML = '';
+        new QRCode(container, {
+          text: prod.code,
+          width: 200,
+          height: 200,
+          colorDark: '#0f172a',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.H
+        });
+        document.getElementById('qr-modal-code').textContent = prod.code;
+        document.getElementById('qr-modal-name').textContent = prod.name;
+        document.getElementById('modal-qr').classList.remove('hidden');
+      }
+
+      function openProductModal(productId = null) {
+        const modal = document.getElementById('modal-product');
+        const title = document.getElementById('modal-product-title');
+        if (productId) {
+          const p = state.products.find(x => x.id === productId);
+          if (!p) return;
+          title.textContent = 'تعديل بيانات الماكينة';
+          document.getElementById('prod-edit-id').value = p.id;
+          document.getElementById('prod-code').value = p.code;
+          document.getElementById('prod-name').value = p.name;
+          document.getElementById('prod-category').value = p.category || '';
+          document.getElementById('prod-location').value = p.location || '';
+          document.getElementById('prod-stock').value = p.stock;
+        } else {
+          title.textContent = 'إضافة ماكينة / منتج جديد';
+          document.getElementById('prod-edit-id').value = '';
+          document.getElementById('prod-code').value = `MCH-${1001 + state.products.length}`;
+          document.getElementById('prod-name').value = '';
+          document.getElementById('prod-category').value = '';
+          document.getElementById('prod-location').value = '';
+          document.getElementById('prod-stock').value = 1;
+        }
+        modal.classList.remove('hidden');
+      }
+
+      function downloadCSV(filename, headers, rows) {
+        const csvLines = [headers.join(',')].concat(
+          rows.map(r => r.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+        );
+        const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      document.addEventListener('DOMContentLoaded', () => {
+        loadState();
+        document.getElementById('tx-date').value = todayISO();
+        document.getElementById('wa-default-phone').value = state.waPhone || '';
+        document.getElementById('fb-warehouse-id').value = state.warehouseId || 'main-warehouse';
+        if (state.fbConfig) {
+          document.getElementById('fb-config-json').value = JSON.stringify(state.fbConfig, null, 2);
+          connectFirebase(state.fbConfig, state.warehouseId);
+        }
+        renderAll();
+
+        document.querySelectorAll('.nav-tab, .mobile-nav-tab').forEach(btn => {
+          btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+        });
+
+        document.getElementById('btn-start-camera').addEventListener('click', startCamera);
+        document.getElementById('btn-stop-camera').addEventListener('click', stopCamera);
+
+        document.getElementById('qr-file-input').addEventListener('change', async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          try {
+            const fileScanner = new Html5Qrcode('qr-file-reader');
+            const decodedText = await fileScanner.scanFile(file, true);
+            if (selectProductByCodeOrId(decodedText)) {
+              showToast(`تم قراءة الكود من الصورة: ${decodedText}`, 'success');
+            }
+          } catch (err) {
+            showToast('لم يتم التعرف على كود QR في هذه الصورة', 'error');
+          }
+          e.target.value = '';
+        });
+
+        document.getElementById('btn-manual-lookup').addEventListener('click', () => {
+          const val = document.getElementById('manual-qr-input').value;
+          if (selectProductByCodeOrId(val)) {
+            showToast('تم تحديد الماكينة بنجاح', 'success');
+          }
+        });
+        document.getElementById('manual-qr-input').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const val = e.target.value;
+            if (selectProductByCodeOrId(val)) {
+              showToast('تم مسح الكود بنجاح', 'success');
+              e.target.value = '';
+            }
+          }
+        });
+
+        document.getElementById('quick-select-product').addEventListener('change', (e) => {
+          if (e.target.value) selectProductByCodeOrId(e.target.value);
+        });
+
+        document.getElementById('btn-type-in').addEventListener('click', () => setTxType('in'));
+        document.getElementById('btn-type-out').addEventListener('click', () => setTxType('out'));
+
+        document.getElementById('btn-qty-minus').addEventListener('click', () => {
+          const inp = document.getElementById('tx-qty');
+          inp.value = Math.max(1, Number(inp.value || 1) - 1);
+          updateTotalPricePreview();
+        });
+        document.getElementById('btn-qty-plus').addEventListener('click', () => {
+          const inp = document.getElementById('tx-qty');
+          inp.value = Number(inp.value || 1) + 1;
+          updateTotalPricePreview();
+        });
+        document.getElementById('tx-qty').addEventListener('input', updateTotalPricePreview);
+        document.getElementById('tx-price').addEventListener('input', updateTotalPricePreview);
+
+        document.getElementById('tx-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const prod = state.products.find(p => p.id === state.selectedProductId);
+          if (!prod) return;
+
+          const qty = Number(document.getElementById('tx-qty').value);
+          const date = document.getElementById('tx-date').value;
+          const customer = document.getElementById('tx-customer').value.trim();
+          const notes = document.getElementById('tx-notes').value.trim();
+          const priceVal = document.getElementById('tx-price').value;
+
+          if (!qty || qty <= 0) {
+            showToast('يرجى إدخال كمية صحيحة', 'error');
+            return;
+          }
+          if (state.txType === 'out') {
+            if (priceVal === '' || Number(priceVal) < 0) {
+              showToast('يرجى إدخال السعر أو القيمة عند الصرف', 'error');
+              return;
+            }
+            if (qty > prod.stock) {
+              showToast(`الكمية المطلوبة (${qty}) أكبر من الرصيد المتاح (${prod.stock})!`, 'error');
+              return;
+            }
+          }
+
+          prod.stock = state.txType === 'in' ? prod.stock + qty : prod.stock - qty;
+          const newTx = {
+            id: 'tx_' + Date.now(),
+            productId: prod.id,
+            productCode: prod.code,
+            productName: prod.name,
+            type: state.txType,
+            qty,
+            price: state.txType === 'out' ? Number(priceVal) : null,
+            date,
+            customer,
+            notes,
+            createdAt: new Date().toISOString()
+          };
+          state.transactions.unshift(newTx);
+
+          saveStateLocal();
+          syncProductToCloud(prod);
+          syncTxToCloud(newTx);
+          renderAll();
+
+          const waUrl = buildWhatsAppUrl(newTx);
+          const waBanner = document.getElementById('last-tx-whatsapp-banner');
+          const waBtn = document.getElementById('btn-instant-whatsapp');
+          const waSummary = document.getElementById('last-tx-summary');
+          waBtn.href = waUrl;
+          waSummary.textContent = `${newTx.type === 'in' ? 'وارد' : 'منصرف'} (${newTx.qty}) - ${newTx.productName} - العميل: ${newTx.customer}`;
+          waBanner.classList.remove('hidden');
+
+          if (document.getElementById('tx-auto-wa').checked) {
+            try { window.open(waUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
+          }
+
+          document.getElementById('tx-qty').value = 1;
+          document.getElementById('tx-price').value = '';
+          document.getElementById('tx-customer').value = '';
+          document.getElementById('tx-notes').value = '';
+          updateTotalPricePreview();
+          showToast(state.txType === 'in' ? 'تم تسجيل الوارد وتحديث الرصيد' : 'تم تسجيل المنصرف وتحديث الرصيد', 'success');
+        });
+
+        document.getElementById('products-grid').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-action]');
+          if (!btn) return;
+          const id = btn.dataset.id;
+          const action = btn.dataset.action;
+          if (action === 'qr') openQrModal(id);
+          else if (action === 'move') {
+            selectProductByCodeOrId(id);
+            switchTab('scan');
+          } else if (action === 'edit') {
+            openProductModal(id);
+          } else if (action === 'delete') {
+            state.products = state.products.filter(p => p.id !== id);
+            if (state.selectedProductId === id) state.selectedProductId = null;
+            saveStateLocal();
+            deleteProductFromCloud(id);
+            renderAll();
+            showToast('تم حذف الماكينة من القائمة', 'warn');
+          }
+        });
+
+        document.getElementById('history-tbody').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-tx-delete]');
+          if (!btn) return;
+          const txId = btn.dataset.txDelete;
+          const tx = state.transactions.find(t => t.id === txId);
+          if (tx) {
+            const prod = state.products.find(p => p.id === tx.productId);
+            if (prod) {
+              prod.stock = tx.type === 'in' ? Math.max(0, prod.stock - tx.qty) : prod.stock + tx.qty;
+              syncProductToCloud(prod);
+            }
+            state.transactions = state.transactions.filter(t => t.id !== txId);
+            saveStateLocal();
+            deleteTxFromCloud(txId);
+            renderAll();
+            showToast('تم حذف الحركة وتعديل الرصيد', 'warn');
+          }
+        });
+
+        document.getElementById('products-search').addEventListener('input', renderProducts);
+        document.getElementById('products-filter-stock').addEventListener('change', renderProducts);
+        document.getElementById('history-search').addEventListener('input', renderHistory);
+        document.getElementById('history-filter-type').addEventListener('change', renderHistory);
+        document.getElementById('history-date-from').addEventListener('change', renderHistory);
+        document.getElementById('history-date-to').addEventListener('change', renderHistory);
+
+        document.getElementById('btn-open-add-modal').addEventListener('click', () => openProductModal(null));
+        document.getElementById('btn-close-product-modal').addEventListener('click', () => document.getElementById('modal-product').classList.add('hidden'));
+        document.getElementById('btn-cancel-product-modal').addEventListener('click', () => document.getElementById('modal-product').classList.add('hidden'));
+        document.getElementById('btn-gen-code').addEventListener('click', () => {
+          document.getElementById('prod-code').value = 'MCH-' + Math.floor(1000 + Math.random() * 9000);
+        });
+
+        document.getElementById('form-product').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const editId = document.getElementById('prod-edit-id').value;
+          const code = document.getElementById('prod-code').value.trim();
+          const name = document.getElementById('prod-name').value.trim();
+          const category = document.getElementById('prod-category').value.trim();
+          const location = document.getElementById('prod-location').value.trim();
+          const stock = Math.max(0, Number(document.getElementById('prod-stock').value || 0));
+
+          const duplicate = state.products.find(p => p.code.toLowerCase() === code.toLowerCase() && p.id !== editId);
+          if (duplicate) {
+            showToast('هذا الكود مستخدم بالفعل لماكينة أخرى', 'error');
+            return;
+          }
+
+          let savedProd = null;
+          if (editId) {
+            const p = state.products.find(x => x.id === editId);
+            if (p) {
+              p.code = code;
+              p.name = name;
+              p.category = category;
+              p.location = location;
+              p.stock = stock;
+              savedProd = p;
+            }
+            showToast('تم تحديث بيانات الماكينة', 'success');
+          } else {
+            const newId = 'p_' + Date.now();
+            savedProd = { id: newId, code, name, category, location, stock };
+            state.products.unshift(savedProd);
+            showToast('تمت إضافة الماكينة وتوليد الـ QR', 'success');
+            setTimeout(() => openQrModal(newId), 250);
+          }
+
+          saveStateLocal();
+          if (savedProd) syncProductToCloud(savedProd);
+          renderAll();
+          document.getElementById('modal-product').classList.add('hidden');
+        });
+
+        document.getElementById('btn-close-qr-modal').addEventListener('click', () => document.getElementById('modal-qr').classList.add('hidden'));
+        document.getElementById('btn-print-qr').addEventListener('click', () => window.print());
+        document.getElementById('btn-download-qr').addEventListener('click', () => {
+          const canvas = document.querySelector('#qr-canvas-container canvas');
+          const img = document.querySelector('#qr-canvas-container img');
+          const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : null);
+          if (!dataUrl) return;
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `${document.getElementById('qr-modal-code').textContent}.png`;
+          a.click();
+        });
+
+        // Firebase & WhatsApp Settings
+        document.getElementById('form-firebase').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const whId = document.getElementById('fb-warehouse-id').value.trim() || 'main-warehouse';
+          const rawJson = document.getElementById('fb-config-json').value.trim();
+          try {
+            let parsed = null;
+            try {
+              parsed = JSON.parse(rawJson);
+            } catch (_) {
+              const extracted = {};
+              const keys = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId', 'measurementId', 'databaseURL'];
+              keys.forEach(k => {
+                const m = rawJson.match(new RegExp("[\"\']?" + k + "[\"\']?\\s*:\\s*[\"\']([^\"\']+)[\"\']"));
+                if (m) extracted[k] = m[1];
+              });
+              if (extracted.apiKey && extracted.projectId) parsed = extracted;
+            }
+            if (!parsed || !parsed.apiKey || !parsed.projectId) {
+              throw new Error('invalid');
+            }
+            state.fbConfig = parsed;
+            state.warehouseId = whId;
+            saveSettingsLocal();
+            connectFirebase(parsed, whId);
+          } catch (err) {
+            showToast('تعذر قراءة إعدادات Firebase — تأكد من نسخ كود firebaseConfig كاملاً', 'error');
+          }
+        });
+        document.getElementById('btn-fb-disconnect').addEventListener('click', disconnectFirebase);
+
+        document.getElementById('btn-save-wa-phone').addEventListener('click', () => {
+          state.waPhone = document.getElementById('wa-default-phone').value.trim();
+          saveSettingsLocal();
+          showToast('تم حفظ رقم واتساب الإشعارات', 'success');
+        });
+
+        document.getElementById('btn-export-stock-csv').addEventListener('click', () => {
+          downloadCSV(
+            `warehouse_stock_${todayISO()}.csv`,
+            ['كود QR', 'اسم الماكينة / المنتج', 'التصنيف', 'الموقع', 'الرصيد الحالي'],
+            state.products.map(p => [p.code, p.name, p.category || '', p.location || '', p.stock])
+          );
+          showToast('تم تصدير جرد المخزن بنجاح', 'success');
+        });
+
+        document.getElementById('btn-export-history-csv').addEventListener('click', () => {
+          downloadCSV(
+            `warehouse_history_${todayISO()}.csv`,
+            ['التاريخ', 'نوع الحركة', 'كود QR', 'اسم الماكينة', 'الكمية', 'السعر للوحدة', 'الإجمالي', 'اسم العميل / المورد', 'ملاحظات'],
+            state.transactions.map(t => [
+              t.date,
+              t.type === 'in' ? 'وارد' : 'منصرف',
+              t.productCode,
+              t.productName,
+              t.qty,
+              t.type === 'out' && t.price != null ? t.price : '',
+              t.type === 'out' && t.price != null ? (Number(t.price) * Number(t.qty)).toFixed(2) : '',
+              t.customer,
+              t.notes || ''
+            ])
+          );
+          showToast('تم تصدير سجل الحركات بنجاح', 'success');
+        });
+
+        document.getElementById('btn-export-json').addEventListener('click', () => {
+          const blob = new Blob([JSON.stringify({ products: state.products, transactions: state.transactions }, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `warehouse_backup_${todayISO()}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('تم تنزيل النسخة الاحتياطية', 'success');
+        });
+
+        document.getElementById('input-import-json').addEventListener('change', (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            try {
+              const data = JSON.parse(ev.target.result);
+              if (Array.isArray(data.products) && Array.isArray(data.transactions)) {
+                state.products = data.products;
+                state.transactions = data.transactions;
+                saveStateLocal();
+                renderAll();
+                showToast('تم استيراد النسخة الاحتياطية بنجاح', 'success');
+              } else {
+                showToast('ملف النسخة الاحتياطية غير صالح', 'error');
+              }
+            } catch (err) {
+              showToast('خطأ في قراءة الملف', 'error');
+            }
+          };
+          reader.readAsText(file);
+          e.target.value = '';
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
