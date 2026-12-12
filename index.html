@@ -225,13 +225,13 @@
                 <p id="last-tx-summary" class="text-xs text-emerald-700 mt-0.5"></p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button type="button" id="btn-open-permit-img" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
+                <button type="button" id="btn-open-permit-img" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
                   <i data-lucide="image" class="w-4 h-4"></i>
-                  <span>صورة الإذن (للواتساب)</span>
+                  <span>إرسال الصورة + النص للواتساب</span>
                 </button>
-                <a id="btn-instant-whatsapp" href="#" target="_blank" rel="noopener noreferrer" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
+                <a id="btn-instant-whatsapp" href="#" target="_blank" rel="noopener noreferrer" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
                   <i data-lucide="message-circle" class="w-4 h-4"></i>
-                  <span>إرسال نص واتساب</span>
+                  <span>نص فقط</span>
                 </a>
               </div>
             </div>
@@ -666,6 +666,7 @@
       let fbUnsubTx = null;
       let currentPermitBlob = null;
       let currentPermitFilename = 'permit.png';
+      let currentPermitText = '';
 
       function loadState() {
         try {
@@ -850,6 +851,33 @@
         return `${base}?text=${encodeURIComponent(msg)}`;
       }
 
+      function buildOrderWhatsAppText(txList) {
+        if (!txList || txList.length === 0) return '';
+        if (txList.length === 1) {
+          const tx = txList[0];
+          const typeText = tx.type === 'in' ? '🟢 وارد للمخزن' : '🔴 منصرف من المخزن';
+          const priceLine = tx.type === 'out'
+            ? `\n💰 السعر للوحدة: ${tx.price || 0} | الإجمالي: ${(Number(tx.price || 0) * Number(tx.qty || 1)).toFixed(2)}`
+            : '';
+          const notesLine = tx.notes ? `\n📝 ملاحظات: ${tx.notes}` : '';
+          return `*إشعار حركة مخزن*\n${typeText}\n📦 الماكينة: ${tx.productName} (${tx.productCode})\n🔢 الكمية: ${tx.qty}${priceLine}\n👤 العميل/المورد: ${tx.customer}\n📅 التاريخ: ${tx.date}${notesLine}`;
+        }
+        const first = txList[0];
+        const typeText = first.type === 'in' ? '🟢 إذن وارد متعدد البنود' : '🔴 إذن منصرف متعدد البنود';
+        let grandTotal = 0;
+        const lines = txList.map((t, idx) => {
+          if (t.type === 'out') {
+            const lineTotal = Number(t.price || 0) * Number(t.qty || 1);
+            grandTotal += lineTotal;
+            return `${idx + 1}. ${t.productName} (${t.productCode}) — الكمية: ${t.qty} × ${t.price} = ${lineTotal.toFixed(2)}`;
+          }
+          return `${idx + 1}. ${t.productName} (${t.productCode}) — الكمية: ${t.qty}`;
+        }).join('\n');
+        const totalLine = first.type === 'out' ? `\n💰 الإجمالي الكلي: ${grandTotal.toFixed(2)}` : '';
+        const notesLine = first.notes ? `\n📝 ملاحظات: ${first.notes}` : '';
+        return `*إشعار إذن مخزن (${first.orderId || ''})*\n${typeText}\n👤 العميل/المورد: ${first.customer}\n📅 التاريخ: ${first.date}\n📦 البنود:\n${lines}${totalLine}${notesLine}`;
+      }
+
       function buildOrderWhatsAppUrl(txList) {
         if (!txList || txList.length === 0) return '#';
         if (txList.length === 1) return buildWhatsAppUrl(txList[0]);
@@ -1023,6 +1051,7 @@
         currentPermitBlob = blob;
         const first = txList[0];
         currentPermitFilename = `permit_${first.orderId || first.date || 'warehouse'}.png`;
+        currentPermitText = buildOrderWhatsAppText(txList);
         const url = URL.createObjectURL(blob);
         const imgEl = document.getElementById('permit-preview-img');
         if (imgEl.dataset.objUrl) URL.revokeObjectURL(imgEl.dataset.objUrl);
@@ -1800,17 +1829,24 @@
           const file = new File([currentPermitBlob], currentPermitFilename, { type: 'image/png' });
           if (navigator.canShare && navigator.canShare({ files: [file] })) {
             try {
-              await navigator.share({ files: [file], title: 'إذن مخزن', text: 'صورة إذن الصرف / التوريد' });
+              await navigator.share({ files: [file], title: 'إذن مخزن', text: currentPermitText || 'صورة إذن الصرف / التوريد' });
               return;
             } catch (err) {
               if (err && err.name === 'AbortError') return;
             }
           }
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(currentPermitBlob);
-          a.download = currentPermitFilename;
-          a.click();
-          showToast('تم تنزيل صورة الإذن لإرسالها عبر واتساب', 'success');
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': currentPermitBlob })]);
+          } catch (_) {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(currentPermitBlob);
+            a.download = currentPermitFilename;
+            a.click();
+          }
+          const cleanPhone = String(state.waPhone || '').replace(/[^\d]/g, '').replace(/^00/, '');
+          const base = cleanPhone ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
+          window.open(`${base}?text=${encodeURIComponent(currentPermitText || '')}`, '_blank', 'noopener,noreferrer');
+          showToast('تم فتح واتساب بالنص ونسخ الصورة — اضغط Ctrl+V لإرفاق الصورة مع الرسالة', 'success');
         });
 
         document.getElementById('history-tbody').addEventListener('click', (e) => {
