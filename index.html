@@ -239,6 +239,7 @@
             </div>
 
             <form id="tx-form" class="hidden space-y-4">
+              <div id="tx-current-item-section" class="space-y-4">
               <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span id="tx-prod-code" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono-num">MCH-1001</span>
@@ -288,6 +289,25 @@
                   <span id="tx-total-preview" class="text-xs font-extrabold text-rose-700 font-mono-num">الإجمالي: 0</span>
                 </div>
                 <input id="tx-price" type="number" min="0" step="0.01" placeholder="أدخل السعر أو القيمة..." class="w-full border border-rose-300 bg-white rounded-xl px-3.5 py-2.5 text-sm font-bold font-mono-num focus:outline-none focus:ring-2 focus:ring-rose-500" />
+              </div>
+
+              <button type="button" id="btn-add-to-cart" class="w-full bg-slate-800 hover:bg-slate-700 active:scale-[0.99] text-white font-bold py-2.5 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                <span>إضافة البند للإذن (لإضافة بند آخر)</span>
+              </button>
+              </div>
+
+              <!-- Multi-item Cart Section -->
+              <div id="tx-cart-section" class="hidden bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-extrabold text-blue-900 flex items-center gap-1.5">
+                    <i data-lucide="shopping-cart" class="w-4 h-4 text-blue-600"></i>
+                    <span>بنود الإذن الحالي (<span id="cart-count">0</span>)</span>
+                  </span>
+                  <span id="cart-grand-total" class="text-xs font-extrabold text-blue-800 font-mono-num"></span>
+                </div>
+                <div id="cart-items-list" class="space-y-2 max-h-48 overflow-y-auto"></div>
+                <p class="text-[11px] text-blue-700 font-semibold">امسح كود QR آخر أو اختر من القائمة لإضافة بند جديد لنفس العميل.</p>
               </div>
 
               <div>
@@ -589,6 +609,7 @@
         activeTab: 'scan',
         selectedProductId: null,
         txType: 'in',
+        cart: [],
         waPhone: '',
         fbConfig: {
           apiKey: "AIzaSyC794WfxqZvaYMD6kLOmGi7v72d0ELIN-o",
@@ -791,6 +812,34 @@
         return `${base}?text=${encodeURIComponent(msg)}`;
       }
 
+      function buildOrderWhatsAppUrl(txList) {
+        if (!txList || txList.length === 0) return '#';
+        if (txList.length === 1) return buildWhatsAppUrl(txList[0]);
+        const first = txList[0];
+        const typeText = first.type === 'in' ? '🟢 إذن وارد متعدد البنود' : '🔴 إذن منصرف متعدد البنود';
+        let grandTotal = 0;
+        const lines = txList.map((t, idx) => {
+          if (t.type === 'out') {
+            const lineTotal = Number(t.price || 0) * Number(t.qty || 1);
+            grandTotal += lineTotal;
+            return `${idx + 1}. ${t.productName} (${t.productCode}) — الكمية: ${t.qty} × ${t.price} = ${lineTotal.toFixed(2)}`;
+          }
+          return `${idx + 1}. ${t.productName} (${t.productCode}) — الكمية: ${t.qty}`;
+        }).join('\n');
+        const totalLine = first.type === 'out' ? `\n💰 الإجمالي الكلي: ${grandTotal.toFixed(2)}` : '';
+        const notesLine = first.notes ? `\n📝 ملاحظات: ${first.notes}` : '';
+        const msg = `*إشعار إذن مخزن (${first.orderId || ''})*\n` +
+          `${typeText}\n` +
+          `👤 العميل/المورد: ${first.customer}\n` +
+          `📅 التاريخ: ${first.date}\n` +
+          `📦 البنود:\n${lines}` +
+          totalLine +
+          notesLine;
+        const cleanPhone = String(state.waPhone || '').replace(/[^\d]/g, '').replace(/^00/, '');
+        const base = cleanPhone ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
+        return `${base}?text=${encodeURIComponent(msg)}`;
+      }
+
       function showToast(msg, type = 'success') {
         const toast = document.getElementById('toast');
         toast.textContent = msg;
@@ -883,13 +932,54 @@
         document.getElementById('tx-total-preview').textContent = `الإجمالي: ${total}`;
       }
 
+      function renderCart() {
+        const cartSection = document.getElementById('tx-cart-section');
+        const listEl = document.getElementById('cart-items-list');
+        const countEl = document.getElementById('cart-count');
+        const totalEl = document.getElementById('cart-grand-total');
+        if (state.cart.length === 0) {
+          cartSection.classList.add('hidden');
+          listEl.innerHTML = '';
+          return;
+        }
+        cartSection.classList.remove('hidden');
+        countEl.textContent = state.cart.length;
+        let grandTotal = 0;
+        listEl.innerHTML = state.cart.map((item, idx) => {
+          const lineTotal = item.price != null ? Number(item.price) * Number(item.qty) : 0;
+          grandTotal += lineTotal;
+          const priceTxt = state.txType === 'out'
+            ? `<span class="text-xs font-bold text-rose-700 font-mono-num">${item.qty} × ${item.price} = ${lineTotal.toFixed(2)}</span>`
+            : `<span class="text-xs font-bold text-emerald-700 font-mono-num">الكمية: ${item.qty}</span>`;
+          return `
+            <div class="bg-white rounded-xl p-2.5 border border-blue-100 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-bold text-xs text-slate-800 truncate">${escapeHtml(item.productName)}</p>
+                <div class="flex items-center gap-2 mt-0.5">
+                  <span class="text-[11px] text-slate-500 font-mono-num">${escapeHtml(item.productCode)}</span>
+                  ${priceTxt}
+                </div>
+              </div>
+              <button type="button" data-cart-remove="${idx}" class="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg shrink-0" title="إزالة البند">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          `;
+        }).join('');
+        totalEl.textContent = state.txType === 'out' ? `الإجمالي الكلي: ${grandTotal.toFixed(2)}` : '';
+        lucide.createIcons();
+      }
+
       function renderTransactionForm() {
         const prod = state.products.find(p => p.id === state.selectedProductId);
         const emptyEl = document.getElementById('tx-empty-state');
         const formEl = document.getElementById('tx-form');
         const badgeEl = document.getElementById('selected-badge');
+        const currentSec = document.getElementById('tx-current-item-section');
+        const qtyInput = document.getElementById('tx-qty');
+        const priceInput = document.getElementById('tx-price');
 
-        if (!prod) {
+        if (!prod && state.cart.length === 0) {
           emptyEl.classList.remove('hidden');
           formEl.classList.add('hidden');
           badgeEl.classList.add('hidden');
@@ -898,16 +988,28 @@
 
         emptyEl.classList.add('hidden');
         formEl.classList.remove('hidden');
-        badgeEl.classList.remove('hidden');
 
-        document.getElementById('tx-prod-code').textContent = prod.code;
-        document.getElementById('tx-prod-name').textContent = prod.name;
-        document.getElementById('tx-prod-cat').textContent = `${prod.category || 'عام'} • ${prod.location || 'المخزن الرئيسي'}`;
-        document.getElementById('tx-prod-stock').textContent = prod.stock;
+        if (prod) {
+          currentSec.classList.remove('hidden');
+          badgeEl.classList.remove('hidden');
+          qtyInput.required = true;
+          priceInput.required = (state.txType === 'out');
+          document.getElementById('tx-prod-code').textContent = prod.code;
+          document.getElementById('tx-prod-name').textContent = prod.name;
+          document.getElementById('tx-prod-cat').textContent = `${prod.category || 'عام'} • ${prod.location || 'المخزن الرئيسي'}`;
+          document.getElementById('tx-prod-stock').textContent = prod.stock;
+        } else {
+          currentSec.classList.add('hidden');
+          badgeEl.classList.add('hidden');
+          qtyInput.required = false;
+          priceInput.required = false;
+        }
+
         if (!document.getElementById('tx-date').value) {
           document.getElementById('tx-date').value = todayISO();
         }
         updateTotalPricePreview();
+        renderCart();
       }
 
       function setTxType(type) {
@@ -932,9 +1034,10 @@
           dateLabel.textContent = 'تاريخ الصرف';
           custLabel.textContent = 'اسم العميل المستلم';
           priceWrapper.classList.remove('hidden');
-          priceInput.required = true;
+          priceInput.required = !!state.selectedProductId;
           updateTotalPricePreview();
         }
+        renderCart();
       }
 
       function renderProducts() {
@@ -1050,7 +1153,7 @@
               <td class="py-3 px-4 whitespace-nowrap">${typeBadge}</td>
               <td class="py-3 px-4">
                 <div class="font-bold text-slate-800">${escapeHtml(t.productName)}</div>
-                <div class="text-xs text-slate-500 font-mono-num">${escapeHtml(t.productCode)}</div>
+                <div class="text-xs text-slate-500 font-mono-num">${escapeHtml(t.productCode)} ${t.orderId ? `<span class="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-bold mr-1">${escapeHtml(t.orderId)}</span>` : ''}</div>
               </td>
               <td class="py-3 px-4 font-extrabold font-mono-num ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}">
                 ${t.type === 'in' ? '+' : '-'}${t.qty}
@@ -1307,15 +1410,10 @@
         document.getElementById('tx-qty').addEventListener('input', updateTotalPricePreview);
         document.getElementById('tx-price').addEventListener('input', updateTotalPricePreview);
 
-        document.getElementById('tx-form').addEventListener('submit', (e) => {
-          e.preventDefault();
+        document.getElementById('btn-add-to-cart').addEventListener('click', () => {
           const prod = state.products.find(p => p.id === state.selectedProductId);
           if (!prod) return;
-
           const qty = Number(document.getElementById('tx-qty').value);
-          const date = document.getElementById('tx-date').value;
-          const customer = document.getElementById('tx-customer').value.trim();
-          const notes = document.getElementById('tx-notes').value.trim();
           const priceVal = document.getElementById('tx-price').value;
 
           if (!qty || qty <= 0) {
@@ -1324,42 +1422,126 @@
           }
           if (state.txType === 'out') {
             if (priceVal === '' || Number(priceVal) < 0) {
-              showToast('يرجى إدخال السعر أو القيمة عند الصرف', 'error');
+              showToast('يرجى إدخال السعر أو القيمة قبل الإضافة للإذن', 'error');
               return;
             }
-            if (qty > prod.stock) {
-              showToast(`الكمية المطلوبة (${qty}) أكبر من الرصيد المتاح (${prod.stock})!`, 'error');
+            const alreadyInCart = state.cart.filter(i => i.productId === prod.id).reduce((s, i) => s + i.qty, 0);
+            if (qty + alreadyInCart > prod.stock) {
+              showToast(`الكمية المطلوبة مع الإذن (${qty + alreadyInCart}) أكبر من المتاح (${prod.stock})!`, 'error');
               return;
             }
           }
 
-          prod.stock = state.txType === 'in' ? prod.stock + qty : prod.stock - qty;
-          const newTx = {
-            id: 'tx_' + Date.now(),
+          state.cart.push({
             productId: prod.id,
             productCode: prod.code,
             productName: prod.name,
-            type: state.txType,
             qty,
-            price: state.txType === 'out' ? Number(priceVal) : null,
-            date,
-            customer,
-            notes,
-            createdAt: new Date().toISOString()
-          };
-          state.transactions.unshift(newTx);
+            price: state.txType === 'out' ? Number(priceVal) : null
+          });
+
+          state.selectedProductId = null;
+          document.getElementById('quick-select-product').value = '';
+          document.getElementById('tx-qty').value = 1;
+          document.getElementById('tx-price').value = '';
+          renderTransactionForm();
+          showToast(`تمت إضافة "${prod.name}" للإذن (${state.cart.length} بنود)`, 'success');
+        });
+
+        document.getElementById('cart-items-list').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-cart-remove]');
+          if (!btn) return;
+          const idx = Number(btn.dataset.cartRemove);
+          state.cart.splice(idx, 1);
+          renderTransactionForm();
+        });
+
+        document.getElementById('tx-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const date = document.getElementById('tx-date').value;
+          const customer = document.getElementById('tx-customer').value.trim();
+          const notes = document.getElementById('tx-notes').value.trim();
+
+          const itemsToSave = [...state.cart];
+          const prod = state.products.find(p => p.id === state.selectedProductId);
+
+          if (prod) {
+            const qty = Number(document.getElementById('tx-qty').value);
+            const priceVal = document.getElementById('tx-price').value;
+            if (!qty || qty <= 0) {
+              showToast('يرجى إدخال كمية صحيحة', 'error');
+              return;
+            }
+            if (state.txType === 'out') {
+              if (priceVal === '' || Number(priceVal) < 0) {
+                showToast('يرجى إدخال السعر أو القيمة عند الصرف', 'error');
+                return;
+              }
+              const alreadyInCart = itemsToSave.filter(i => i.productId === prod.id).reduce((s, i) => s + i.qty, 0);
+              if (qty + alreadyInCart > prod.stock) {
+                showToast(`الكمية المطلوبة (${qty + alreadyInCart}) أكبر من الرصيد المتاح (${prod.stock})!`, 'error');
+                return;
+              }
+            }
+            itemsToSave.push({
+              productId: prod.id,
+              productCode: prod.code,
+              productName: prod.name,
+              qty,
+              price: state.txType === 'out' ? Number(priceVal) : null
+            });
+          }
+
+          if (itemsToSave.length === 0) {
+            showToast('يرجى مسح كود ماكينة أو إضافة بند للإذن أولاً', 'error');
+            return;
+          }
+
+          const orderId = itemsToSave.length > 1 ? ('ORD-' + String(Date.now()).slice(-5)) : null;
+          const savedTxs = [];
+          const touchedProducts = new Set();
+
+          itemsToSave.forEach((item, idx) => {
+            const targetProd = state.products.find(p => p.id === item.productId);
+            if (!targetProd) return;
+            targetProd.stock = state.txType === 'in' ? targetProd.stock + item.qty : Math.max(0, targetProd.stock - item.qty);
+            touchedProducts.add(targetProd);
+
+            const newTx = {
+              id: 'tx_' + Date.now() + '_' + idx,
+              orderId,
+              productId: targetProd.id,
+              productCode: targetProd.code,
+              productName: targetProd.name,
+              type: state.txType,
+              qty: item.qty,
+              price: item.price,
+              date,
+              customer,
+              notes,
+              createdAt: new Date().toISOString()
+            };
+            state.transactions.unshift(newTx);
+            savedTxs.push(newTx);
+          });
 
           saveStateLocal();
-          syncProductToCloud(prod);
-          syncTxToCloud(newTx);
+          touchedProducts.forEach(p => syncProductToCloud(p));
+          savedTxs.forEach(t => syncTxToCloud(t));
+
+          state.cart = [];
+          state.selectedProductId = null;
+          document.getElementById('quick-select-product').value = '';
           renderAll();
 
-          const waUrl = buildWhatsAppUrl(newTx);
+          const waUrl = buildOrderWhatsAppUrl(savedTxs);
           const waBanner = document.getElementById('last-tx-whatsapp-banner');
           const waBtn = document.getElementById('btn-instant-whatsapp');
           const waSummary = document.getElementById('last-tx-summary');
           waBtn.href = waUrl;
-          waSummary.textContent = `${newTx.type === 'in' ? 'وارد' : 'منصرف'} (${newTx.qty}) - ${newTx.productName} - العميل: ${newTx.customer}`;
+          waSummary.textContent = savedTxs.length > 1
+            ? `${state.txType === 'in' ? 'إذن وارد' : 'إذن منصرف'} (${savedTxs.length} بنود) - العميل: ${customer}`
+            : `${state.txType === 'in' ? 'وارد' : 'منصرف'} (${savedTxs[0].qty}) - ${savedTxs[0].productName} - العميل: ${customer}`;
           waBanner.classList.remove('hidden');
 
           if (document.getElementById('tx-auto-wa').checked) {
@@ -1371,7 +1553,7 @@
           document.getElementById('tx-customer').value = '';
           document.getElementById('tx-notes').value = '';
           updateTotalPricePreview();
-          showToast(state.txType === 'in' ? 'تم تسجيل الوارد وتحديث الرصيد' : 'تم تسجيل المنصرف وتحديث الرصيد', 'success');
+          showToast(savedTxs.length > 1 ? `تم حفظ الإذن (${savedTxs.length} بنود) وتحديث المخزون` : (state.txType === 'in' ? 'تم تسجيل الوارد وتحديث الرصيد' : 'تم تسجيل المنصرف وتحديث الرصيد'), 'success');
         });
 
         document.getElementById('products-grid').addEventListener('click', (e) => {
