@@ -218,16 +218,22 @@
               <span id="selected-badge" class="hidden text-xs font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-700">تم المسح بنجاح</span>
             </div>
 
-            <!-- Instant WhatsApp Banner after last transaction -->
+            <!-- Instant WhatsApp & Permit Image Banner after last transaction -->
             <div id="last-tx-whatsapp-banner" class="hidden mb-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div class="text-sm text-emerald-900">
-                <p class="font-bold">تم تسجيل الحركة بنجاح!</p>
+                <p class="font-bold">تم تسجيل الإذن بنجاح!</p>
                 <p id="last-tx-summary" class="text-xs text-emerald-700 mt-0.5"></p>
               </div>
-              <a id="btn-instant-whatsapp" href="#" target="_blank" rel="noopener noreferrer" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2 shadow-sm transition shrink-0">
-                <i data-lucide="message-circle" class="w-4 h-4"></i>
-                <span>إرسال إشعار واتساب فوراً</span>
-              </a>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" id="btn-open-permit-img" class="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
+                  <i data-lucide="image" class="w-4 h-4"></i>
+                  <span>صورة الإذن (للواتساب)</span>
+                </button>
+                <a id="btn-instant-whatsapp" href="#" target="_blank" rel="noopener noreferrer" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition">
+                  <i data-lucide="message-circle" class="w-4 h-4"></i>
+                  <span>إرسال نص واتساب</span>
+                </a>
+              </div>
             </div>
 
             <div id="tx-empty-state" class="border-2 border-dashed border-slate-200 rounded-2xl p-8 text-center my-4">
@@ -587,6 +593,35 @@
     </div>
   </div>
 
+  <!-- MODAL: PERMIT RECEIPT IMAGE -->
+  <div id="modal-permit-img" class="hidden fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-5 shadow-xl space-y-4 max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="font-bold text-base text-slate-800">صورة إذن الصرف / التوريد</h3>
+        <button id="btn-close-permit-modal" class="text-slate-400 hover:text-slate-600 p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="overflow-y-auto bg-slate-100 rounded-xl p-2 flex justify-center">
+        <img id="permit-preview-img" alt="صورة الإذن" class="max-w-full h-auto rounded-lg shadow border border-slate-200" />
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <button type="button" id="btn-share-permit-img" class="bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="share-2" class="w-4 h-4"></i>
+          <span>مشاركة للواتساب</span>
+        </button>
+        <button type="button" id="btn-copy-permit-img" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="copy" class="w-4 h-4"></i>
+          <span>نسخ الصورة</span>
+        </button>
+        <button type="button" id="btn-download-permit-img" class="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 px-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>حفظ الصورة</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl shadow-lg font-bold text-sm text-white flex items-center gap-2 transition-all"></div>
 
@@ -610,6 +645,7 @@
         selectedProductId: null,
         txType: 'in',
         cart: [],
+        lastSavedOrder: [],
         waPhone: '',
         fbConfig: {
           apiKey: "AIzaSyC794WfxqZvaYMD6kLOmGi7v72d0ELIN-o",
@@ -628,6 +664,8 @@
       let fbDb = null;
       let fbUnsubProducts = null;
       let fbUnsubTx = null;
+      let currentPermitBlob = null;
+      let currentPermitFilename = 'permit.png';
 
       function loadState() {
         try {
@@ -838,6 +876,160 @@
         const cleanPhone = String(state.waPhone || '').replace(/[^\d]/g, '').replace(/^00/, '');
         const base = cleanPhone ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
         return `${base}?text=${encodeURIComponent(msg)}`;
+      }
+
+      function generatePermitImageBlob(txList) {
+        return new Promise((resolve) => {
+          const first = txList[0];
+          const isOut = first.type === 'out';
+          const width = 900;
+          const rowH = 54;
+          const headerH = 215;
+          const tableHeaderH = 48;
+          const footerH = isOut ? 145 : 105;
+          const height = headerH + tableHeaderH + (txList.length * rowH) + footerH;
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+
+          // Background
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+
+          // Top Banner
+          ctx.fillStyle = isOut ? '#be123c' : '#047857';
+          ctx.fillRect(0, 0, width, 92);
+
+          ctx.direction = 'rtl';
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 30px Cairo, Tahoma, sans-serif';
+          ctx.fillText(isOut ? 'إذن صرف مخزن' : 'إذن توريد مخزن', width - 36, 54);
+
+          ctx.textAlign = 'left';
+          ctx.font = 'bold 20px Inter, monospace, sans-serif';
+          ctx.fillText(first.orderId || ('#' + String(first.id).slice(-6)), 36, 54);
+
+          // Metadata Box
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(28, 110, width - 56, 84);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(28, 110, width - 56, 84);
+
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#334155';
+          ctx.font = 'bold 20px Cairo, Tahoma, sans-serif';
+          ctx.fillText((isOut ? 'العميل: ' : 'المورد / العميل: ') + (first.customer || '-'), width - 48, 145);
+          ctx.fillStyle = '#64748b';
+          ctx.font = '17px Cairo, Tahoma, sans-serif';
+          ctx.fillText('ملاحظات: ' + (first.notes || 'لا توجد'), width - 48, 178);
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 19px Inter, Tahoma, sans-serif';
+          ctx.fillText('التاريخ: ' + (first.date || ''), 48, 145);
+
+          // Table Header
+          const tTop = headerH;
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(28, tTop, width - 56, tableHeaderH);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 18px Cairo, Tahoma, sans-serif';
+
+          if (isOut) {
+            ctx.textAlign = 'right';
+            ctx.fillText('م', width - 44, tTop + 31);
+            ctx.fillText('الماكينة / الصنف', width - 95, tTop + 31);
+            ctx.textAlign = 'center';
+            ctx.fillText('الكمية', 350, tTop + 31);
+            ctx.fillText('السعر', 215, tTop + 31);
+            ctx.textAlign = 'left';
+            ctx.fillText('الإجمالي', 46, tTop + 31);
+          } else {
+            ctx.textAlign = 'right';
+            ctx.fillText('م', width - 44, tTop + 31);
+            ctx.fillText('الماكينة / الصنف', width - 95, tTop + 31);
+            ctx.textAlign = 'left';
+            ctx.fillText('الكمية', 60, tTop + 31);
+          }
+
+          // Table Rows
+          let grandTotal = 0;
+          txList.forEach((t, idx) => {
+            const y = tTop + tableHeaderH + (idx * rowH);
+            ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            ctx.fillRect(28, y, width - 56, rowH);
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.strokeRect(28, y, width - 56, rowH);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 17px Cairo, Tahoma, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(String(idx + 1), width - 44, y + 34);
+
+            const label = `${t.productName} (${t.productCode})`;
+            ctx.fillText(label.length > 42 ? label.slice(0, 42) + '...' : label, width - 95, y + 34);
+
+            if (isOut) {
+              const lineTotal = Number(t.price || 0) * Number(t.qty || 1);
+              grandTotal += lineTotal;
+              ctx.textAlign = 'center';
+              ctx.font = 'bold 18px Inter, sans-serif';
+              ctx.fillText(String(t.qty), 350, y + 34);
+              ctx.fillText(Number(t.price || 0).toFixed(2), 215, y + 34);
+              ctx.textAlign = 'left';
+              ctx.fillStyle = '#be123c';
+              ctx.fillText(lineTotal.toFixed(2), 46, y + 34);
+            } else {
+              ctx.textAlign = 'left';
+              ctx.font = 'bold 18px Inter, sans-serif';
+              ctx.fillStyle = '#047857';
+              ctx.fillText('+' + String(t.qty), 60, y + 34);
+            }
+          });
+
+          // Footer / Grand Total
+          const fTop = tTop + tableHeaderH + (txList.length * rowH) + 18;
+          if (isOut) {
+            ctx.fillStyle = '#fff1f2';
+            ctx.fillRect(28, fTop, width - 56, 58);
+            ctx.strokeStyle = '#fda4af';
+            ctx.strokeRect(28, fTop, width - 56, 58);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#881337';
+            ctx.font = 'bold 22px Cairo, Tahoma, sans-serif';
+            ctx.fillText('الإجمالي الكلي للإذن:', width - 48, fTop + 37);
+            ctx.textAlign = 'left';
+            ctx.font = 'bold 24px Inter, sans-serif';
+            ctx.fillText(grandTotal.toFixed(2), 48, fTop + 37);
+          }
+
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '14px Cairo, Tahoma, sans-serif';
+          ctx.fillText('نظام إدارة المخزن الذكي - QR', width / 2, height - 24);
+
+          canvas.toBlob(blob => resolve(blob), 'image/png');
+        });
+      }
+
+      async function openPermitImageModal(txList) {
+        if (!txList || txList.length === 0) return;
+        const blob = await generatePermitImageBlob(txList);
+        if (!blob) return;
+        currentPermitBlob = blob;
+        const first = txList[0];
+        currentPermitFilename = `permit_${first.orderId || first.date || 'warehouse'}.png`;
+        const url = URL.createObjectURL(blob);
+        const imgEl = document.getElementById('permit-preview-img');
+        if (imgEl.dataset.objUrl) URL.revokeObjectURL(imgEl.dataset.objUrl);
+        imgEl.src = url;
+        imgEl.dataset.objUrl = url;
+        document.getElementById('modal-permit-img').classList.remove('hidden');
+        lucide.createIcons();
       }
 
       function showToast(msg, type = 'success') {
@@ -1163,7 +1355,10 @@
               <td class="py-3 px-4 text-xs text-slate-500">${escapeHtml(t.notes || '-')}</td>
               <td class="py-3 px-4 text-center whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
-                  <a href="${waHref}" target="_blank" rel="noopener noreferrer" class="text-[#25D366] hover:bg-emerald-50 p-1.5 rounded-lg transition" title="إرسال واتساب">
+                  <button type="button" data-tx-permit="${t.id}" class="text-blue-600 hover:bg-blue-50 p-1.5 rounded-lg transition" title="صورة الإذن">
+                    <i data-lucide="image" class="w-4 h-4"></i>
+                  </button>
+                  <a href="${waHref}" target="_blank" rel="noopener noreferrer" class="text-[#25D366] hover:bg-emerald-50 p-1.5 rounded-lg transition" title="إرسال نص واتساب">
                     <i data-lucide="message-circle" class="w-4 h-4"></i>
                   </a>
                   <button data-tx-delete="${t.id}" class="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 transition" title="حذف الحركة">
@@ -1534,6 +1729,7 @@
           document.getElementById('quick-select-product').value = '';
           renderAll();
 
+          state.lastSavedOrder = savedTxs;
           const waUrl = buildOrderWhatsAppUrl(savedTxs);
           const waBanner = document.getElementById('last-tx-whatsapp-banner');
           const waBtn = document.getElementById('btn-instant-whatsapp');
@@ -1577,7 +1773,59 @@
           }
         });
 
+        document.getElementById('btn-open-permit-img').addEventListener('click', () => {
+          openPermitImageModal(state.lastSavedOrder);
+        });
+        document.getElementById('btn-close-permit-modal').addEventListener('click', () => {
+          document.getElementById('modal-permit-img').classList.add('hidden');
+        });
+        document.getElementById('btn-download-permit-img').addEventListener('click', () => {
+          if (!currentPermitBlob) return;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(currentPermitBlob);
+          a.download = currentPermitFilename;
+          a.click();
+        });
+        document.getElementById('btn-copy-permit-img').addEventListener('click', async () => {
+          if (!currentPermitBlob) return;
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': currentPermitBlob })]);
+            showToast('تم نسخ الصورة! الصقها مباشرة في واتساب (Ctrl+V)', 'success');
+          } catch (err) {
+            showToast('المتصفح لا يدعم نسخ الصور مباشرة، استخدم زر حفظ أو مشاركة', 'warn');
+          }
+        });
+        document.getElementById('btn-share-permit-img').addEventListener('click', async () => {
+          if (!currentPermitBlob) return;
+          const file = new File([currentPermitBlob], currentPermitFilename, { type: 'image/png' });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: 'إذن مخزن', text: 'صورة إذن الصرف / التوريد' });
+              return;
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
+            }
+          }
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(currentPermitBlob);
+          a.download = currentPermitFilename;
+          a.click();
+          showToast('تم تنزيل صورة الإذن لإرسالها عبر واتساب', 'success');
+        });
+
         document.getElementById('history-tbody').addEventListener('click', (e) => {
+          const permitBtn = e.target.closest('button[data-tx-permit]');
+          if (permitBtn) {
+            const txId = permitBtn.dataset.txPermit;
+            const tx = state.transactions.find(t => t.id === txId);
+            if (tx) {
+              const group = tx.orderId
+                ? state.transactions.filter(t => t.orderId === tx.orderId).slice().reverse()
+                : [tx];
+              openPermitImageModal(group);
+            }
+            return;
+          }
           const btn = e.target.closest('button[data-tx-delete]');
           if (!btn) return;
           const txId = btn.dataset.txDelete;
