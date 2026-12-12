@@ -329,7 +329,7 @@
 
               <div class="flex items-center gap-2 pt-1">
                 <input id="tx-auto-wa" type="checkbox" checked class="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500" />
-                <label for="tx-auto-wa" class="text-xs font-bold text-slate-700 cursor-pointer">تجهيز رسالة واتساب فورية بعد الحفظ</label>
+                <label for="tx-auto-wa" class="text-xs font-bold text-slate-700 cursor-pointer">إرسال صورة الإذن + النص للواتساب فور الحفظ</label>
               </div>
 
               <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold py-3.5 px-6 rounded-xl text-base shadow-sm flex items-center justify-center gap-2 transition">
@@ -1680,7 +1680,7 @@
           renderTransactionForm();
         });
 
-        document.getElementById('tx-form').addEventListener('submit', (e) => {
+        document.getElementById('tx-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           const date = document.getElementById('tx-date').value;
           const customer = document.getElementById('tx-customer').value.trim();
@@ -1769,9 +1769,7 @@
             : `${state.txType === 'in' ? 'وارد' : 'منصرف'} (${savedTxs[0].qty}) - ${savedTxs[0].productName} - العميل: ${customer}`;
           waBanner.classList.remove('hidden');
 
-          if (document.getElementById('tx-auto-wa').checked) {
-            try { window.open(waUrl, '_blank', 'noopener,noreferrer'); } catch (err) {}
-          }
+          const shouldSendWa = document.getElementById('tx-auto-wa').checked;
 
           document.getElementById('tx-qty').value = 1;
           document.getElementById('tx-price').value = '';
@@ -1779,6 +1777,10 @@
           document.getElementById('tx-notes').value = '';
           updateTotalPricePreview();
           showToast(savedTxs.length > 1 ? `تم حفظ الإذن (${savedTxs.length} بنود) وتحديث المخزون` : (state.txType === 'in' ? 'تم تسجيل الوارد وتحديث الرصيد' : 'تم تسجيل المنصرف وتحديث الرصيد'), 'success');
+          if (shouldSendWa) {
+            await openPermitImageModal(savedTxs);
+            await triggerShareImageAndText();
+          }
         });
 
         document.getElementById('products-grid').addEventListener('click', (e) => {
@@ -1824,7 +1826,7 @@
             showToast('المتصفح لا يدعم نسخ الصور مباشرة، استخدم زر حفظ أو مشاركة', 'warn');
           }
         });
-        document.getElementById('btn-share-permit-img').addEventListener('click', async () => {
+        async function triggerShareImageAndText() {
           if (!currentPermitBlob) return;
           const file = new File([currentPermitBlob], currentPermitFilename, { type: 'image/png' });
           if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1847,7 +1849,9 @@
           const base = cleanPhone ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
           window.open(`${base}?text=${encodeURIComponent(currentPermitText || '')}`, '_blank', 'noopener,noreferrer');
           showToast('تم فتح واتساب بالنص ونسخ الصورة — اضغط Ctrl+V لإرفاق الصورة مع الرسالة', 'success');
-        });
+        }
+
+        document.getElementById('btn-share-permit-img').addEventListener('click', triggerShareImageAndText);
 
         document.getElementById('history-tbody').addEventListener('click', (e) => {
           const permitBtn = e.target.closest('button[data-tx-permit]');
